@@ -1,0 +1,822 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>台股市場情緒儀表板</title>
+  <!-- 載入 Inter 與 Noto Sans TC 字體 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- 載入 Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans TC"', '"PingFang TC"', '"Microsoft JhengHei"', 'sans-serif'],
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* 針對 SVG 互動與數值對齊的必要輔助樣式 */
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .chart-wrap { touch-action: pan-y; user-select: none; }
+    svg text { font-family: "Inter", "Noto Sans TC", sans-serif; }
+  </style>
+</head>
+<body class="bg-stone-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased min-h-screen transition-colors duration-200">
+
+  <!-- 主容器 -->
+  <main class="max-w-6xl mx-auto px-4 py-6 sm:px-6 lg:px-8 space-y-5">
+
+    <!-- 頁首區塊：標題、更新狀態與操作按鈕 -->
+    <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <h1 class="text-2xl sm:text-3xl font-bold tracking-tight">台股市場情緒儀表板</h1>
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-300">v2.0</span>
+        </div>
+        <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" id="st" role="status">讀取中…</p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- 深淺色切換按鈕 -->
+        <button id="themeBtn" type="button" title="切換深色／淺色模式"
+          class="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition shadow-sm">
+          <span id="themeIcon">🌓</span>
+          <span class="hidden sm:inline">主題</span>
+        </button>
+
+        <!-- Proxy 設定展開按鈕 -->
+        <button id="proxyToggle" type="button"
+          class="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition shadow-sm">
+          <span>⚙️</span>
+          <span>代理設定</span>
+        </button>
+
+        <!-- 立即更新按鈕 -->
+        <button id="rf" type="button"
+          class="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white disabled:opacity-50 disabled:cursor-not-allowed transition shadow-sm">
+          <svg id="rfSpin" class="w-4 h-4 hidden animate-spin" viewBox="0 0 24 24" fill="none">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+          </svg>
+          <span id="rfText">立即更新</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 可折疊的 Proxy 代理設定面板（選用，防 CORS 或限流） -->
+    <section id="proxyPanel" class="hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+      <div class="flex flex-col md:flex-row md:items-center gap-3">
+        <div class="flex-1">
+          <label for="proxyInput" class="block text-sm font-medium text-slate-700 dark:text-slate-200">
+            自訂 CORS 代理前綴網址（選填，例如自架 Cloudflare Worker）
+          </label>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            留空則直接連線證交所與 rss2json。若填寫例如 <code class="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800">https://your-worker.workers.dev/?url=</code>，系統會自動將目標網址編碼後附加於後方。
+          </p>
+          <input id="proxyInput" type="url" placeholder="https://your-proxy.example.com/?url="
+            class="mt-2 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500">
+        </div>
+        <div class="flex items-center gap-2 md:self-end">
+          <button id="proxySave" type="button"
+            class="px-4 py-2 text-sm font-medium rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 transition">
+            儲存並更新
+          </button>
+          <button id="proxyClear" type="button"
+            class="px-3 py-2 text-sm font-medium rounded-xl border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+            清除
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 狀態／錯誤訊息橫幅（取代 alert） -->
+    <div id="msg" class="hidden rounded-2xl border border-red-200 dark:border-red-900/60 border-l-4 border-l-red-600 dark:border-l-red-400 bg-red-50/80 dark:bg-red-950/40 px-4 py-3 text-sm text-red-800 dark:text-red-200"></div>
+
+    <!-- 上排兩大情緒分數卡片 -->
+    <section class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <!-- 綜合情緒卡 -->
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-semibold text-slate-700 dark:text-slate-200">綜合情緒</h2>
+          <span class="text-xs text-slate-400 dark:text-slate-500">新聞 ＋ 成交值 ＋ 券資比</span>
+        </div>
+        <div class="mt-3 flex items-baseline gap-2.5 tabular-nums" id="s1"></div>
+        <div class="mt-4">
+          <div class="relative h-3 rounded-full bg-gradient-to-r from-emerald-600 via-slate-300 to-red-600 dark:from-emerald-500 dark:via-slate-700 dark:to-red-500">
+            <i id="p1" class="absolute -top-1.5 w-1.5 h-6 -ml-[3px] rounded-full bg-slate-900 dark:bg-white shadow ring-2 ring-white dark:ring-slate-900 transition-all duration-500" style="left:50%"></i>
+          </div>
+          <div class="flex justify-between text-xs text-slate-500 dark:text-slate-400 mt-2">
+            <span>0 恐慌</span>
+            <span>50 中性</span>
+            <span>100 樂觀</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 新聞情緒卡 -->
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-semibold text-slate-700 dark:text-slate-200">新聞情緒</h2>
+          <span class="text-xs text-slate-400 dark:text-slate-500">純標題正負向詞比對</span>
+        </div>
+        <div class="mt-3 flex items-baseline gap-2.5 tabular-nums" id="s2"></div>
+        <div class="mt-4">
+          <div class="relative h-3 rounded-full bg-gradient-to-r from-emerald-600 via-slate-300 to-red-600 dark:from-emerald-500 dark:via-slate-700 dark:to-red-500">
+            <i id="p2" class="absolute -top-1.5 w-1.5 h-6 -ml-[3px] rounded-full bg-slate-900 dark:bg-white shadow ring-2 ring-white dark:ring-slate-900 transition-all duration-500" style="left:50%"></i>
+          </div>
+          <div class="flex justify-between text-xs text-slate-500 dark:text-slate-400 mt-2">
+            <span>0 恐慌</span>
+            <span>50 中性</span>
+            <span>100 樂觀</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 指標明細區塊 -->
+    <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 mb-3">
+        <h2 class="text-base font-semibold text-slate-800 dark:text-slate-100">指標明細</h2>
+        <span class="text-xs text-slate-500 dark:text-slate-400" id="baseInfo"></span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+              <th class="py-2.5 pr-3 text-left font-medium whitespace-nowrap">指標</th>
+              <th class="py-2.5 px-2 text-right font-medium whitespace-nowrap">目前數值</th>
+              <th class="py-2.5 px-2 text-right font-medium whitespace-nowrap">60日平均</th>
+              <th class="py-2.5 px-2 text-right font-medium whitespace-nowrap">偏離程度 (Z)</th>
+              <th class="py-2.5 pl-2 text-right font-medium whitespace-nowrap">對分數影響</th>
+            </tr>
+          </thead>
+          <tbody id="kv" class="divide-y divide-slate-100 dark:divide-slate-800/80 tabular-nums"></tbody>
+        </table>
+      </div>
+      <div class="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-sm text-slate-600 dark:text-slate-300 tabular-nums" id="ix"></div>
+    </section>
+
+    <!-- 雙軸疊加互動圖表區塊 -->
+    <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
+        <div>
+          <h2 class="text-base font-semibold text-slate-800 dark:text-slate-100">綜合情緒 vs. 加權指數走勢</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">滑鼠移過或手指拖曳圖表，可檢視任一交易日的情緒分數與大盤點位</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
+          <span class="inline-flex items-center gap-1.5">
+            <i class="inline-block w-3.5 h-1 rounded-full bg-sky-600 dark:bg-sky-400"></i>
+            綜合情緒（左軸 0–100）
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <i class="inline-block w-3.5 h-1 rounded-full bg-amber-500"></i>
+            加權指數（右軸）
+          </span>
+        </div>
+      </div>
+      <!-- 圖表掛載點 -->
+      <div class="chart-wrap relative w-full" id="c1"></div>
+    </section>
+
+    <!-- 最新新聞標題（含關鍵字高亮與篩選列） -->
+    <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 class="text-base font-semibold text-slate-800 dark:text-slate-100">最新新聞標題</h2>
+        <span class="text-xs text-slate-500 dark:text-slate-400 tabular-nums" id="nwCnt"></span>
+      </div>
+
+      <!-- 篩選與搜尋工具列 -->
+      <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 mb-4">
+        <!-- 情緒傾向篩選 Pills -->
+        <div class="flex flex-wrap items-center gap-1.5" id="fMood">
+          <button type="button" data-v="all" class="mood-btn px-3 py-1.5 rounded-full text-xs font-medium bg-sky-700 text-white transition">全部</button>
+          <button type="button" data-v="pos" class="mood-btn px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition">偏多</button>
+          <button type="button" data-v="neg" class="mood-btn px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition">偏空</button>
+          <button type="button" data-v="neu" class="mood-btn px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition">中性</button>
+        </div>
+
+        <div class="flex flex-1 items-center gap-2">
+          <!-- 媒體來源下拉選單 -->
+          <select id="fSrc" aria-label="篩選媒體來源"
+            class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-sm text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500">
+            <option value="all">全部來源</option>
+            <option value="鉅亨網">鉅亨網</option>
+            <option value="Yahoo 股市">Yahoo 股市</option>
+            <option value="中央社">中央社</option>
+            <option value="MoneyDJ">MoneyDJ</option>
+          </select>
+
+          <!-- 關鍵字搜尋框 -->
+          <input id="fKey" type="search" placeholder="搜尋標題關鍵字…"
+            class="flex-1 min-w-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500">
+        </div>
+      </div>
+
+      <!-- 新聞列表（桌機表格、手機自動卡片化，避免橫向捲動） -->
+      <div class="hidden sm:grid sm:grid-cols-12 gap-2 pb-2 border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div class="col-span-9">標題與來源</div>
+        <div class="col-span-1 text-right">正向詞</div>
+        <div class="col-span-2 text-right">負向詞</div>
+      </div>
+      <div id="nw" class="divide-y divide-slate-100 dark:divide-slate-800/80"></div>
+    </section>
+
+    <!-- 計算方式與免責聲明 -->
+    <footer class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 p-5 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+      <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">計算方式與資料說明</h2>
+      <p>
+        參考<a href="https://www.rchss.sinica.edu.tw/files_news/33-03-2021/1.pdf" target="_blank" rel="noopener" class="text-sky-700 dark:text-sky-400 hover:underline">中研院人社中心論文</a>的係數作為權重：正向詞 +1.563、負向詞 −2.728、成交值 +0.188（代替週轉率）、券資比 +1.353。
+        各指標與動態滾動 60 個交易日比較計算 Z-score，再經 Sigmoid 函數換算為 0 至 100 分。詞庫已排除常見否定語境（如「止跌、無懼利空、利空出盡、跌幅收斂、未跌破」）並移除中性的「震盪」。
+        歷史新聞基準取自<a href="https://news.cnyes.com/news/cat/tw_stock" target="_blank" rel="noopener" class="text-sky-700 dark:text-sky-400 hover:underline">鉅亨網</a>，即時新聞整合鉅亨網、Yahoo 股市、中央社與 MoneyDJ；成交與信用交易取自<a href="https://www.twse.com.tw/" target="_blank" rel="noopener" class="text-sky-700 dark:text-sky-400 hover:underline">臺灣證券交易所</a>。
+        本機歷史快照嚴格對齊證交所最新交易日寫入，避免非交易日產生幽靈點位。本分數未經回測，僅供盤勢觀察參考，不代表任何買賣建議。
+      </p>
+    </footer>
+
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. 內建 60 個交易日歷史基準資料 (H)
+    // =========================================================================
+    const H = [
+      {"d":"2026-09-29","amt":8361.4,"idx":47631.96,"chg":-392.64,"ss":0.02343,"n":86,"pos":0.2558,"neg":0.0698},
+      {"d":"2026-09-30","amt":9214.9,"idx":47940.13,"chg":308.17,"ss":0.02534,"n":89,"pos":0.2921,"neg":0.0787},
+      {"d":"2026-10-01","amt":8740.5,"idx":48353.49,"chg":413.36,"ss":0.02495,"n":92,"pos":0.3587,"neg":0.0652},
+      {"d":"2026-10-02","amt":9382.2,"idx":48475.74,"chg":122.25,"ss":0.02468,"n":91,"pos":0.3956,"neg":0.0659},
+      {"d":"2026-10-05","amt":12110.4,"idx":49712.04,"chg":1236.3,"ss":0.02322,"n":144,"pos":0.4167,"neg":0.0347},
+      {"d":"2026-10-06","amt":10262.0,"idx":49822.55,"chg":110.51,"ss":0.02293,"n":135,"pos":0.2741,"neg":0.0519},
+      {"d":"2026-10-07","amt":9862.8,"idx":49806.37,"chg":-16.18,"ss":0.02299,"n":149,"pos":0.2282,"neg":0.0537},
+      {"d":"2026-10-08","amt":9245.1,"idx":49313.44,"chg":-492.93,"ss":0.02253,"n":277,"pos":0.1552,"neg":0.0542},
+      {"d":"2026-10-12","amt":8945.2,"idx":49301.96,"chg":-11.48,"ss":0.02287,"n":173,"pos":0.2775,"neg":0.052},
+      {"d":"2026-10-13","amt":12018.6,"idx":48341.31,"chg":-960.65,"ss":0.02391,"n":99,"pos":0.1717,"neg":0.2626},
+      {"d":"2026-10-14","amt":9781.4,"idx":48625.83,"chg":284.52,"ss":0.02415,"n":98,"pos":0.2755,"neg":0.0918},
+      {"d":"2026-10-15","amt":14357.6,"idx":46969.87,"chg":-1655.96,"ss":0.02407,"n":144,"pos":0.2431,"neg":0.4028},
+      {"d":"2026-10-16","amt":9938.1,"idx":47111.26,"chg":141.39,"ss":0.02449,"n":71,"pos":0.2817,"neg":0.0423},
+      {"d":"2026-10-19","amt":8667.1,"idx":46822.08,"chg":-289.18,"ss":0.02105,"n":71,"pos":0.1408,"neg":0.169},
+      {"d":"2026-10-20","amt":8029.5,"idx":46292.93,"chg":-529.15,"ss":0.02249,"n":73,"pos":0.2329,"neg":0.1507},
+      {"d":"2026-10-21","amt":8746.1,"idx":46887.77,"chg":594.84,"ss":0.01999,"n":70,"pos":0.3143,"neg":0.1143},
+      {"d":"2026-10-22","amt":9334.4,"idx":46041.43,"chg":-846.34,"ss":0.02255,"n":71,"pos":0.169,"neg":0.1972},
+      {"d":"2026-10-27","amt":10316.8,"idx":46096.23,"chg":54.8,"ss":0.0228,"n":65,"pos":0.1846,"neg":0.0615},
+      {"d":"2026-10-28","amt":7503.4,"idx":47035.58,"chg":939.35,"ss":0.02021,"n":87,"pos":0.4138,"neg":0.046},
+      {"d":"2026-10-29","amt":8238.1,"idx":46368.33,"chg":-667.25,"ss":0.01971,"n":100,"pos":0.19,"neg":0.24},
+      {"d":"2026-10-30","amt":9396.1,"idx":45211.83,"chg":-1156.5,"ss":0.02065,"n":115,"pos":0.1391,"neg":0.4435},
+      {"d":"2026-11-02","amt":7996.9,"idx":44920.14,"chg":-291.69,"ss":0.02037,"n":88,"pos":0.2045,"neg":0.2045},
+      {"d":"2026-11-03","amt":10020.4,"idx":43307.54,"chg":-1612.6,"ss":0.0272,"n":110,"pos":0.1727,"neg":0.2909},
+      {"d":"2026-11-04","amt":11769.3,"idx":42948.91,"chg":-358.63,"ss":0.02594,"n":114,"pos":0.2544,"neg":0.307},
+      {"d":"2026-11-05","amt":9871.0,"idx":41574.72,"chg":-1374.19,"ss":0.02935,"n":153,"pos":0.2288,"neg":0.2288},
+      {"d":"2026-11-06","amt":13210.7,"idx":39701.64,"chg":-1873.08,"ss":0.02686,"n":220,"pos":0.1682,"neg":0.2591},
+      {"d":"2026-11-09","amt":8770.3,"idx":41661.7,"chg":1960.06,"ss":0.02426,"n":213,"pos":0.216,"neg":0.0516},
+      {"d":"2026-11-10","amt":10340.1,"idx":42711.92,"chg":1050.22,"ss":0.02321,"n":304,"pos":0.2039,"neg":0.0263},
+      {"d":"2026-11-11","amt":8763.0,"idx":44257.15,"chg":1545.23,"ss":0.023,"n":194,"pos":0.2835,"neg":0.0515},
+      {"d":"2026-11-12","amt":10568.4,"idx":43091.87,"chg":-1165.28,"ss":0.02335,"n":201,"pos":0.2736,"neg":0.0796},
+      {"d":"2026-11-13","amt":9515.8,"idx":43675.12,"chg":583.25,"ss":0.02314,"n":168,"pos":0.3869,"neg":0.125},
+      {"d":"2026-11-16","amt":9031.2,"idx":41040.08,"chg":-2635.04,"ss":0.02417,"n":104,"pos":0.2019,"neg":0.3269},
+      {"d":"2026-11-17","amt":10128.7,"idx":40092.11,"chg":-947.97,"ss":0.02314,"n":95,"pos":0.1789,"neg":0.2632},
+      {"d":"2026-11-18","amt":10751.7,"idx":40194.91,"chg":102.8,"ss":0.02129,"n":88,"pos":0.25,"neg":0.25},
+      {"d":"2026-11-19","amt":9429.9,"idx":38426.89,"chg":-1768.02,"ss":0.02345,"n":101,"pos":0.198,"neg":0.3762},
+      {"d":"2026-11-20","amt":9353.1,"idx":36033.29,"chg":-2393.6,"ss":0.02379,"n":103,"pos":0.0971,"neg":0.466},
+      {"d":"2026-11-23","amt":11137.4,"idx":36811.89,"chg":778.6,"ss":0.02028,"n":88,"pos":0.3409,"neg":0.1705},
+      {"d":"2026-11-24","amt":4325.6,"idx":40122.35,"chg":3310.46,"ss":0.01873,"n":86,"pos":0.4419,"neg":0.1163},
+      {"d":"2026-11-25","amt":12297.6,"idx":38195.43,"chg":-1926.92,"ss":0.01805,"n":73,"pos":0.2329,"neg":0.1507},
+      {"d":"2026-11-26","amt":8453.4,"idx":39151.81,"chg":956.38,"ss":0.01967,"n":69,"pos":0.3043,"neg":0.087},
+      {"d":"2026-11-27","amt":6946.6,"idx":39308.08,"chg":156.27,"ss":0.02118,"n":64,"pos":0.2656,"neg":0.1719},
+      {"d":"2026-11-30","amt":10444.3,"idx":41119.55,"chg":1811.47,"ss":0.0216,"n":74,"pos":0.3649,"neg":0.0676},
+      {"d":"2026-12-01","amt":10428.3,"idx":41540.04,"chg":420.49,"ss":0.0219,"n":84,"pos":0.3452,"neg":0.0357},
+      {"d":"2026-12-02","amt":10224.5,"idx":41252.01,"chg":-288.03,"ss":0.02345,"n":93,"pos":0.2473,"neg":0.1183},
+      {"d":"2026-12-03","amt":7834.1,"idx":42043.09,"chg":791.08,"ss":0.02402,"n":93,"pos":0.2151,"neg":0.0538},
+      {"d":"2026-12-04","amt":8833.7,"idx":40963.46,"chg":-1079.63,"ss":0.02494,"n":109,"pos":0.2018,"neg":0.1009},
+      {"d":"2026-12-07","amt":6914.1,"idx":38886.28,"chg":-2077.18,"ss":0.02375,"n":183,"pos":0.1694,"neg":0.1311},
+      {"d":"2026-12-08","amt":6299.4,"idx":38976.81,"chg":90.53,"ss":0.02208,"n":105,"pos":0.2286,"neg":0.0857},
+      {"d":"2026-12-09","amt":5667.3,"idx":38633.29,"chg":-343.52,"ss":0.02202,"n":178,"pos":0.2191,"neg":0.0562},
+      {"d":"2026-12-10","amt":6063.7,"idx":38880.12,"chg":246.83,"ss":0.02327,"n":235,"pos":0.166,"neg":0.0596},
+      {"d":"2026-12-11","amt":6196.8,"idx":36814.39,"chg":-2065.73,"ss":0.02391,"n":63,"pos":0.1429,"neg":0.3175},
+      {"d":"2026-12-14","amt":6390.8,"idx":37028.17,"chg":213.78,"ss":0.02543,"n":66,"pos":0.2424,"neg":0.1061},
+      {"d":"2026-12-15","amt":6280.3,"idx":36102.06,"chg":-926.11,"ss":0.02406,"n":80,"pos":0.1375,"neg":0.1875},
+      {"d":"2026-12-16","amt":8955.4,"idx":36866.52,"chg":764.46,"ss":0.01994,"n":91,"pos":0.3407,"neg":0.1319},
+      {"d":"2026-12-17","amt":7648.7,"idx":38267.23,"chg":1400.71,"ss":0.02187,"n":96,"pos":0.3021,"neg":0.0417},
+      {"d":"2026-12-18","amt":10597.0,"idx":38437.38,"chg":170.15,"ss":0.02218,"n":73,"pos":0.3151,"neg":0.0411},
+      {"d":"2026-12-21","amt":7536.5,"idx":39520.69,"chg":1083.31,"ss":0.0228,"n":75,"pos":0.3733,"neg":0.04},
+      {"d":"2026-12-22","amt":7313.9,"idx":38667.49,"chg":-853.2,"ss":0.0247,"n":71,"pos":0.2254,"neg":0.169},
+      {"d":"2026-12-23","amt":7329.9,"idx":37271.13,"chg":-1396.36,"ss":0.0263,"n":69,"pos":0.1449,"neg":0.2609},
+      {"d":"2026-12-24","amt":5882.9,"idx":38040.02,"chg":768.89,"ss":0.0282,"n":57,"pos":0.2982,"neg":0.1228}
+    ];
+
+    // =========================================================================
+    // 2. 詞庫、權重與新聞來源設定
+    // =========================================================================
+    const POS = ["上漲","大漲","漲停","創高","新高","反彈","回升","強勢","利多","看好","樂觀","買超","加碼","成長","獲利","賺錢","突破","攻頂","噴出","熱絡","擴張","受惠","亮眼","優於預期","創紀錄","回溫","復甦","轉強","站上","紅盤","多頭","超預期","增溫","旺季","追價"];
+    // 已移除中性的「震盪」，避免高檔震盪誤拉低情緒分數
+    const NEG = ["下跌","大跌","重挫","暴跌","跌停","崩跌","崩盤","賣超","減碼","利空","看壞","悲觀","衰退","虧損","跌破","破底","新低","恐慌","疲弱","走弱","萎縮","下修","不如預期","拋售","空頭","綠盤","失守","警訊","衝擊","風險","賣壓","探底","降評","違約"];
+    // 常見否定語境排除規則（出現這些詞時不誤計為負向）
+    const NEG_IGNORE = /(止跌|無懼利空|利空出盡|利空淡化|跌幅收斂|跌勢趨緩|未跌破|不跌反漲|化解賣壓)/g;
+
+    const W = { pos: 1.563, neg: -2.728, amt: 0.188, ss: 1.353 };
+    const ALL = ['pos', 'neg', 'amt', 'ss'];
+
+    const FEEDS = [
+      ['鉅亨網', 'https://news.cnyes.com/rss/v1/news/category/tw_stock'],
+      ['Yahoo 股市', 'https://tw.stock.yahoo.com/rss?category=tw-market'],
+      ['中央社', 'https://feeds.feedburner.com/rsscna/finance'],
+      ['MoneyDJ', 'https://www.moneydj.com/KMDJ/RssCenter.aspx?svc=NR&fno=1&arg=MB010000']
+    ];
+
+    // =========================================================================
+    // 3. 工具函式與狀態初始化
+    // =========================================================================
+    const $ = id => document.getElementById(id);
+    const num = s => +String(s).replace(/,/g, '');
+    const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+    const lab = s => s < 20 ? '極度恐慌' : s < 40 ? '偏冷' : s < 60 ? '中性' : s < 80 ? '偏熱' : '極度樂觀';
+    const labColor = s => s < 40 ? 'text-emerald-600 dark:text-emerald-400' : s >= 60 ? 'text-red-600 dark:text-red-400' : 'text-slate-600 dark:text-slate-300';
+    const tw = ms => new Date(ms + 288e5).toISOString().slice(0, 19).replace('T', ' ');
+
+    // 詞頻計數（負向詞計算前先剔除否定語境）
+    function cnt(text, words, ignoreNeg) {
+      const cleaned = ignoreNeg ? text.replace(NEG_IGNORE, '') : text;
+      return words.reduce((acc, w) => acc + cleaned.split(w).length - 1, 0);
+    }
+
+    // 標題關鍵字高亮（長詞優先，並保護否定語境不被誤標）
+    const rxPos = new RegExp('(' + [...POS].sort((a, b) => b.length - a.length).join('|') + ')', 'g');
+    const rxNeg = new RegExp('(' + [...NEG].sort((a, b) => b.length - a.length).join('|') + ')', 'g');
+    function hlTitle(raw) {
+      const tokens = [];
+      let safe = raw.replace(NEG_IGNORE, m => {
+        tokens.push(m);
+        return `\u0000${tokens.length - 1}\u0000`;
+      });
+      safe = esc(safe)
+        .replace(rxPos, '<mark class="px-1 py-0.5 rounded bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300 font-semibold">$1</mark>')
+        .replace(rxNeg, '<mark class="px-1 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 font-semibold">$1</mark>')
+        .replace(/\u0000(\d+)\u0000/g, (_, i) => esc(tokens[i]));
+      return safe;
+    }
+
+    // 讀取本機儲存的交易日快照與 Proxy 設定
+    let saved = {};
+    let proxyPrefix = '';
+    try {
+      saved = JSON.parse(localStorage.getItem('twSentV2') || '{}');
+      proxyPrefix = localStorage.getItem('twSentProxy') || '';
+    } catch (e) {}
+
+    // 合併內建 60 日與本機新增交易日
+    function getSeries() {
+      const map = {};
+      H.forEach(r => { map[r.d] = { ...r }; });
+      Object.entries(saved).forEach(([d, r]) => {
+        if (r && isFinite(r.idx) && isFinite(r.amt)) {
+          map[d] = { d, ...r };
+        }
+      });
+      return Object.values(map).sort((a, b) => (a.d < b.d ? -1 : 1));
+    }
+
+    // 動態滾動 60 日基準線（平均值與標準差）
+    let B = {};
+    function updateBase(rows) {
+      const win = rows.slice(-60);
+      B = {};
+      for (const k in W) {
+        const vals = win.map(r => r[k]).filter(isFinite);
+        const m = vals.reduce((a, b) => a + b, 0) / (vals.length || 1);
+        const s = Math.sqrt(vals.reduce((a, b) => a + (b - m) ** 2, 0) / (vals.length || 1)) || 1;
+        B[k] = { m, s };
+      }
+      $('baseInfo').textContent = `滾動基準：${win[0].d} ～ ${win[win.length - 1].d}（共 ${win.length} 交易日）`;
+    }
+
+    const z = (k, v) => Math.max(-3, Math.min(3, (v - B[k].m) / B[k].s));
+    const score = (r, ks) => 100 / (1 + Math.exp(-2 * ks.reduce((a, k) => a + W[k] * z(k, r[k]), 0) / ks.reduce((a, k) => a + Math.abs(W[k]), 0)));
+
+    const initRows = getSeries();
+    const L = initRows[initRows.length - 1];
+    let cur = { ...L }, news = [], mDate = L.d, tDate = L.d, nLive = false;
+    let filter = { mood: 'all', src: 'all', key: '' };
+
+    // 支援選用 Proxy 前綴的 JSON 抓取函式
+    async function fetchJSON(url) {
+      const target = proxyPrefix ? (proxyPrefix + encodeURIComponent(url)) : url;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 20000);
+      try {
+        const res = await fetch(target, { signal: ctrl.signal });
+        if (!res.ok) throw Error('HTTP ' + res.status);
+        return await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // =========================================================================
+    // 4. 雙軸疊加互動圖表（支援滑鼠懸停與手機觸控拖曳）
+    // =========================================================================
+    function drawDualChart(rows) {
+      const el = $('c1');
+      const isDark = document.documentElement.classList.contains('dark');
+      const w = 1000, h = 300, l = 48, r = 64, t = 18, b = 32;
+
+      const pts = rows.map(row => ({ d: row.d, s: score(row, ALL), idx: row.idx }));
+      const idxs = pts.map(p => p.idx);
+      const loI = Math.floor(Math.min(...idxs) / 1000) * 1000;
+      const hiI = Math.ceil(Math.max(...idxs) / 1000) * 1000;
+
+      const x = i => l + (pts.length > 1 ? i * (w - l - r) / (pts.length - 1) : 0);
+      const yS = v => t + (100 - v) / 100 * (h - t - b);
+      const yI = v => t + (hiI - v) / (hiI - loI || 1) * (h - t - b);
+
+      const gridCol = isDark ? '#1e293b' : '#e2e8f0';
+      const txtCol = isDark ? '#94a3b8' : '#64748b';
+      const sentCol = isDark ? '#38bdf8' : '#0284c7';
+      const idxCol = '#f59e0b';
+      const hotFill = isDark ? 'rgba(239,68,68,0.14)' : 'rgba(220,38,38,0.08)';
+      const coldFill = isDark ? 'rgba(16,185,129,0.14)' : 'rgba(5,150,105,0.08)';
+      const dotStroke = isDark ? '#0f172a' : '#ffffff';
+
+      let svgParts = `
+        <rect x="${l}" y="${yS(100)}" width="${w - l - r}" height="${yS(80) - yS(100)}" fill="${hotFill}" rx="4"/>
+        <rect x="${l}" y="${yS(20)}" width="${w - l - r}" height="${yS(0) - yS(20)}" fill="${coldFill}" rx="4"/>
+        <text x="${l + 8}" y="${yS(90) + 4}" fill="${isDark ? '#fca5a5' : '#dc2626'}" font-size="11" font-weight="600">過熱區 (80+)</text>
+        <text x="${l + 8}" y="${yS(10) + 4}" fill="${isDark ? '#6ee7b7' : '#059669'}" font-size="11" font-weight="600">恐慌區 (20-)</text>
+      `;
+
+      // 水平格線與左右雙軸刻度
+      for (let i = 0; i <= 4; i++) {
+        const sv = i * 25;
+        const iv = loI + (hiI - loI) * i / 4;
+        const yy = yS(sv);
+        svgParts += `<line x1="${l}" x2="${w - r}" y1="${yy}" y2="${yy}" stroke="${gridCol}" ${sv === 50 ? 'stroke-dasharray="5 5" stroke-width="1.5"' : 'stroke-width="1"'}/>`;
+        svgParts += `<text x="${l - 8}" y="${yy + 4}" text-anchor="end" fill="${txtCol}" font-size="12">${sv}</text>`;
+        svgParts += `<text x="${w - r + 8}" y="${yy + 4}" text-anchor="start" fill="${txtCol}" font-size="12">${Math.round(iv).toLocaleString()}</text>`;
+      }
+
+      // X 軸日期標籤
+      const step = Math.max(1, Math.ceil(pts.length / 8));
+      pts.forEach((p, i) => {
+        if (i % step === 0 || i === pts.length - 1) {
+          const anchor = i === 0 ? 'start' : (i === pts.length - 1 ? 'end' : 'middle');
+          svgParts += `<text x="${x(i)}" y="${h - 8}" text-anchor="${anchor}" fill="${txtCol}" font-size="12">${p.d.slice(5)}</text>`;
+        }
+      });
+
+      // 加權指數折線（右軸）與綜合情緒折線（左軸）
+      svgParts += `<polyline fill="none" stroke="${idxCol}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${pts.map((p, i) => x(i) + ',' + yI(p.idx)).join(' ')}"/>`;
+      svgParts += `<polyline fill="none" stroke="${sentCol}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${pts.map((p, i) => x(i) + ',' + yS(p.s)).join(' ')}"/>`;
+
+      // 十字準線與感應熱區
+      svgParts += `
+        <g id="xhair" style="display:none">
+          <line id="xline" y1="${t}" y2="${h - b}" stroke="${txtCol}" stroke-dasharray="3 3" stroke-width="1.2"/>
+          <circle id="dotI" r="5" fill="${idxCol}" stroke="${dotStroke}" stroke-width="2"/>
+          <circle id="dotS" r="5" fill="${sentCol}" stroke="${dotStroke}" stroke-width="2"/>
+        </g>
+        <rect id="hit" x="${l}" y="${t}" width="${w - l - r}" height="${h - t - b}" fill="transparent" style="cursor:crosshair"/>
+      `;
+
+      el.innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" class="w-full h-auto block" role="img" aria-label="綜合情緒與加權指數雙軸走勢">${svgParts}</svg>
+        <div id="tip" class="pointer-events-none absolute top-3 left-3 z-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur px-3 py-2 text-xs leading-relaxed shadow-lg opacity-0 transition-opacity duration-100 whitespace-nowrap"></div>
+      `;
+
+      const svg = el.querySelector('svg');
+      const hit = $('hit'), xh = $('xhair'), xl = $('xline'), dS = $('dotS'), dI = $('dotI'), tip = $('tip');
+
+      function showAt(clientX) {
+        const rc = svg.getBoundingClientRect();
+        const rx = (clientX - rc.left) / rc.width * w;
+        const ratio = Math.max(0, Math.min(1, (rx - l) / (w - l - r)));
+        const idx = Math.round(ratio * (pts.length - 1));
+        const p = pts[idx];
+        const px = x(idx);
+
+        xh.style.display = '';
+        xl.setAttribute('x1', px); xl.setAttribute('x2', px);
+        dS.setAttribute('cx', px); dS.setAttribute('cy', yS(p.s));
+        dI.setAttribute('cx', px); dI.setAttribute('cy', yI(p.idx));
+
+        tip.innerHTML = `
+          <div class="font-semibold text-slate-800 dark:text-slate-100 mb-0.5">${p.d}</div>
+          <div class="flex items-center gap-1.5 tabular-nums"><span class="inline-block w-2 h-2 rounded-full bg-sky-500"></span>綜合情緒：<strong>${p.s.toFixed(1)}</strong>（${lab(p.s)}）</div>
+          <div class="flex items-center gap-1.5 tabular-nums"><span class="inline-block w-2 h-2 rounded-full bg-amber-500"></span>加權指數：<strong>${p.idx.toLocaleString()}</strong></div>
+        `;
+        tip.classList.remove('opacity-0');
+        tip.classList.add('opacity-100');
+
+        const pct = px / w;
+        if (pct > 0.62) {
+          tip.style.left = 'auto';
+          tip.style.right = `calc(${(1 - pct) * 100}% + 12px)`;
+        } else {
+          tip.style.right = 'auto';
+          tip.style.left = `calc(${pct * 100}% + 12px)`;
+        }
+      }
+
+      const hideTip = () => {
+        xh.style.display = 'none';
+        tip.classList.remove('opacity-100');
+        tip.classList.add('opacity-0');
+      };
+
+      hit.addEventListener('mousemove', e => showAt(e.clientX));
+      hit.addEventListener('mouseleave', hideTip);
+      hit.addEventListener('touchstart', e => { if (e.touches[0]) showAt(e.touches[0].clientX); }, { passive: true });
+      hit.addEventListener('touchmove', e => { if (e.touches[0]) showAt(e.touches[0].clientX); }, { passive: true });
+      hit.addEventListener('touchend', hideTip);
+    }
+
+    // =========================================================================
+    // 5. 新聞列表渲染（支援篩選、搜尋、關鍵字高亮與行動端卡片化）
+    // =========================================================================
+    function drawNews() {
+      const kw = filter.key.trim().toLowerCase();
+      const list = news.filter(n => {
+        if (filter.src !== 'all' && n.s !== filter.src) return false;
+        if (filter.mood === 'pos' && !(n.p > n.n)) return false;
+        if (filter.mood === 'neg' && !(n.n > n.p)) return false;
+        if (filter.mood === 'neu' && !(n.p === n.n)) return false;
+        if (kw && !n.t.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+
+      $('nwCnt').textContent = news.length ? `顯示 ${list.length} / ${news.length} 則` : '';
+
+      if (!list.length) {
+        $('nw').innerHTML = `<div class="py-8 text-center text-sm text-slate-400 dark:text-slate-500">${news.length ? '沒有符合篩選條件的新聞標題' : '尚未取得即時新聞，請稍候或點擊立即更新'}</div>`;
+        return;
+      }
+
+      $('nw').innerHTML = list.map(n => {
+        const href = /^https?:/.test(n.u) ? esc(n.u) : '#';
+        return `
+          <article class="py-3 sm:grid sm:grid-cols-12 sm:items-center gap-2">
+            <div class="sm:col-span-9 leading-snug">
+              <a href="${href}" target="_blank" rel="noopener" class="text-sm font-medium text-slate-800 dark:text-slate-100 hover:text-sky-700 dark:hover:text-sky-400 transition">
+                ${hlTitle(n.t)}
+              </a>
+              <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-medium">${esc(n.s)}</span>
+                <span class="tabular-nums">${n.d.slice(5, 16)}</span>
+                <!-- 手機版顯示於標題下方的正負詞標籤 -->
+                <span class="sm:hidden inline-flex items-center gap-2 ml-auto tabular-nums">
+                  <span class="text-red-600 dark:text-red-400 font-medium">正向 ${n.p}</span>
+                  <span class="text-emerald-600 dark:text-emerald-400 font-medium">負向 ${n.n}</span>
+                </span>
+              </div>
+            </div>
+            <!-- 桌機版右側數字欄位 -->
+            <div class="hidden sm:block sm:col-span-1 text-right text-sm font-semibold tabular-nums ${n.p > 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-400 dark:text-slate-600'}">${n.p}</div>
+            <div class="hidden sm:block sm:col-span-2 text-right text-sm font-semibold tabular-nums ${n.n > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-600'}">${n.n}</div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 6. 整體畫面重繪
+    // =========================================================================
+    function draw() {
+      const rows = getSeries();
+      updateBase(rows);
+
+      const sAll = score(cur, ALL);
+      const sNews = score(cur, ['pos', 'neg']);
+
+      [[sAll, 1], [sNews, 2]].forEach(([v, idx]) => {
+        $('s' + idx).innerHTML = `
+          <span class="text-5xl font-bold tracking-tight">${v.toFixed(0)}</span>
+          <span class="text-base font-semibold ${labColor(v)}">${lab(v)}</span>
+        `;
+        $('p' + idx).style.left = Math.max(0, Math.min(100, v)) + '%';
+      });
+
+      const sumW = ALL.reduce((t, k) => t + Math.abs(W[k]), 0);
+      const fmt = {
+        pos: v => v.toFixed(2),
+        neg: v => v.toFixed(2),
+        amt: v => Math.round(v).toLocaleString(),
+        ss: v => (v * 100).toFixed(2) + '%'
+      };
+      const names = {
+        pos: '每則標題正向詞',
+        neg: '每則標題負向詞',
+        amt: `成交值（億元，${tDate}）`,
+        ss: `券資比（${mDate}）`
+      };
+
+      $('kv').innerHTML = ALL.map(k => {
+        const q = z(k, cur[k]);
+        const eff = W[k] * q / sumW;
+        const isUp = eff >= 0;
+        return `
+          <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
+            <td class="py-2.5 pr-3 text-left font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap">${names[k]}</td>
+            <td class="py-2.5 px-2 text-right font-semibold">${fmt[k](cur[k])}</td>
+            <td class="py-2.5 px-2 text-right text-slate-500 dark:text-slate-400">${fmt[k](B[k].m)}</td>
+            <td class="py-2.5 px-2 text-right text-slate-600 dark:text-slate-300">${q >= 0 ? '+' : ''}${q.toFixed(2)}</td>
+            <td class="py-2.5 pl-2 text-right font-semibold ${isUp ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}">${isUp ? '▲ 推升' : '▼ 壓低'}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const chgUp = cur.chg >= 0;
+      $('ix').innerHTML = `加權指數（${tDate}）收盤 <strong class="text-slate-900 dark:text-white">${cur.idx.toLocaleString()}</strong>（<span class="font-semibold ${chgUp ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}">${chgUp ? '+' : ''}${cur.chg.toLocaleString()}</span>）`;
+
+      drawDualChart(rows);
+      drawNews();
+    }
+
+    // =========================================================================
+    // 7. 即時資料抓取（證交所成交、信用交易、四大財經新聞 RSS）
+    // =========================================================================
+    let busy = false;
+    async function load() {
+      if (busy) return;
+      busy = true;
+      $('rf').disabled = true;
+      $('rfSpin').classList.remove('hidden');
+      $('rfText').textContent = '更新中…';
+      $('st').textContent = '正在連線證交所與財經新聞來源…';
+
+      const er = [];
+      let twseOk = false;
+
+      // 1) 證交所當月日成交資訊
+      const T = fetchJSON('https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?response=json').then(j => {
+        const col = name => {
+          const i = j.fields.indexOf(name);
+          if (i < 0) throw Error('欄位變更');
+          return i;
+        };
+        const iAmt = col('成交金額'), iIdx = col('發行量加權股價指數'), iChg = col('漲跌點數');
+        const toIso = s => {
+          const q = s.split('/');
+          return (+q[0] + 1911) + '-' + q[1] + '-' + q[2];
+        };
+        if (!j.data || !j.data.length) return;
+        const last = j.data[j.data.length - 1];
+        tDate = toIso(last[0]);
+        cur.amt = num(last[iAmt]) / 1e8;
+        cur.idx = num(last[iIdx]);
+        cur.chg = num(last[iChg]);
+        twseOk = true;
+      }).catch(() => er.push('證交所成交資料'));
+
+      // 2) 證交所信用交易（券資比）
+      const M = fetchJSON('https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?response=json&selectType=MS').then(j => {
+        const tb = j.tables[0];
+        const idxCol = tb.fields.indexOf('今日餘額');
+        const pick = prefix => num(tb.data.find(r => r[0].startsWith(prefix))[idxCol]);
+        const ratio = pick('融券(') / pick('融資(');
+        if (!isFinite(ratio)) throw Error('無有效資料');
+        cur.ss = ratio;
+        mDate = j.date.replace(/(....)(..)(..)/, '$1-$2-$3');
+      }).catch(() => er.push('證交所信用交易'));
+
+      // 3) 四大新聞 RSS 並行抓取
+      const N = Promise.all(FEEDS.map(([srcName, rssUrl]) =>
+        fetchJSON('https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(rssUrl)).then(j => {
+          if (j.status !== 'ok') throw Error();
+          return j.items.map(item => {
+            const ta = document.createElement('textarea');
+            ta.innerHTML = item.title;
+            const title = ta.value.trim();
+            const ms = Date.parse(item.pubDate.replace(' ', 'T') + 'Z') || Date.now();
+            return {
+              t: title,
+              s: srcName,
+              u: item.link,
+              ms,
+              d: tw(ms),
+              p: cnt(title, POS, false),
+              n: cnt(title, NEG, true)
+            };
+          });
+        }).catch(() => {
+          er.push(srcName + '新聞');
+          return [];
+        })
+      ));
+
+      const [, , ns] = await Promise.all([T, M, N]);
+      const seen = new Set();
+      const merged = ns.flat().filter(n => n.t && !seen.has(n.t) && seen.add(n.t)).sort((a, b) => b.ms - a.ms);
+
+      if (merged.length >= 10) {
+        news = merged;
+        nLive = true;
+        cur.pos = merged.reduce((acc, n) => acc + n.p, 0) / merged.length;
+        cur.neg = merged.reduce((acc, n) => acc + n.n, 0) / merged.length;
+      }
+
+      // 嚴格對齊證交所最新交易日 (tDate) 才寫入本機快照，避免假日誤寫；且單一 RSS 逾時不阻斷存檔
+      if (twseOk && nLive && merged.length >= 15) {
+        saved[tDate] = {
+          amt: cur.amt,
+          idx: cur.idx,
+          chg: cur.chg,
+          ss: cur.ss,
+          pos: cur.pos,
+          neg: cur.neg
+        };
+        try { localStorage.setItem('twSentV2', JSON.stringify(saved)); } catch (e) {}
+      }
+
+      const now = tw(Date.now());
+      if (er.length) {
+        $('msg').classList.remove('hidden');
+        $('msg').textContent = '部分來源暫時無法讀取：' + er.join('、') + '。相關指標暫時沿用上一次成功或內建基準資料（若持續受 CORS 阻擋，可點擊右上角「代理設定」）。';
+      } else {
+        $('msg').classList.add('hidden');
+      }
+
+      $('st').textContent = (nLive ? `即時新聞 ${news.length} 則` : `目前為 ${L.d} 內建基準資料`) + ` ｜ ${now.slice(0, 16)} 更新 ｜ 每 10 分鐘自動刷新`;
+      draw();
+
+      busy = false;
+      $('rf').disabled = false;
+      $('rfSpin').classList.add('hidden');
+      $('rfText').textContent = '立即更新';
+    }
+
+    // =========================================================================
+    // 8. 介面事件綁定與主題初始化
+    // =========================================================================
+    function applyTheme(mode) {
+      const html = document.documentElement;
+      if (mode === 'dark') {
+        html.classList.add('dark');
+        $('themeIcon').textContent = '🌙';
+      } else {
+        html.classList.remove('dark');
+        $('themeIcon').textContent = '☀️';
+      }
+      drawDualChart(getSeries());
+    }
+
+    // 初始化深淺色主題（優先讀取使用者偏好，否則跟隨系統）
+    const initTheme = (() => {
+      try {
+        const t = localStorage.getItem('twSentTheme');
+        if (t === 'dark' || t === 'light') return t;
+      } catch (e) {}
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    })();
+    if (initTheme === 'dark') document.documentElement.classList.add('dark');
+    $('themeIcon').textContent = initTheme === 'dark' ? '🌙' : '☀️';
+
+    $('themeBtn').onclick = () => {
+      const next = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
+      try { localStorage.setItem('twSentTheme', next); } catch (e) {}
+      applyTheme(next);
+    };
+
+    // Proxy 設定面板控制
+    $('proxyInput').value = proxyPrefix;
+    $('proxyToggle').onclick = () => $('proxyPanel').classList.toggle('hidden');
+    $('proxySave').onclick = () => {
+      proxyPrefix = $('proxyInput').value.trim();
+      try { localStorage.setItem('twSentProxy', proxyPrefix); } catch (e) {}
+      $('proxyPanel').classList.add('hidden');
+      load();
+    };
+    $('proxyClear').onclick = () => {
+      proxyPrefix = '';
+      $('proxyInput').value = '';
+      try { localStorage.removeItem('twSentProxy'); } catch (e) {}
+      $('proxyPanel').classList.add('hidden');
+      load();
+    };
+
+    // 新聞篩選列事件
+    $('fMood').onclick = e => {
+      const btn = e.target.closest('.mood-btn');
+      if (!btn) return;
+      $('fMood').querySelectorAll('.mood-btn').forEach(b => {
+        const active = b === btn;
+        b.className = active
+          ? 'mood-btn px-3 py-1.5 rounded-full text-xs font-medium bg-sky-700 text-white transition'
+          : 'mood-btn px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition';
+      });
+      filter.mood = btn.dataset.v;
+      drawNews();
+    };
+    $('fSrc').onchange = e => { filter.src = e.target.value; drawNews(); };
+    $('fKey').oninput = e => { filter.key = e.target.value; drawNews(); };
+    $('rf').onclick = load;
+
+    // 首次繪製並啟動自動更新（每 10 分鐘）
+    draw();
+    load();
+    setInterval(load, 600000);
+  </script>
+</body>
+</html>
